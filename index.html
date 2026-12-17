@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="manifest" href="manifest.json"><link rel="apple-touch-icon" href="icon-192.png"><meta name="theme-color" content="#173a63">
+<title>Teacher’s Diary, SNM College</title>
+<meta name="claude:search" content="A teacher’s diary app. Set a day-order timetable for each academic year, record the topic taught each hour, remarks and CL, DL or OD, then download monthly or yearly reports as PDF or Word, with backup and restore.">
+<style>
+:root{--bg:#eef2f6;--card:#fff;--ink:#17233a;--mute:#5b677c;--line:#c9d3e0;--head:#173a63;--CL:#c2410c;--DL:#15803d;--OD:#7e22ce;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0f1622;--card:#19222f;--ink:#e6ecf5;--mute:#9aa7bb;--line:#334155;--CL:#fb923c;--DL:#4ade80;--OD:#c084fc;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#0f1622;--card:#19222f;--ink:#e6ecf5;--mute:#9aa7bb;--line:#334155;--CL:#fb923c;--DL:#4ade80;--OD:#c084fc;color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,sans-serif}
+header{background:var(--head);color:#fff;padding:18px 16px;text-align:center;font-family:Georgia,serif}
+h1{margin:0;font-size:1.3rem}header p{margin:4px 0 0}
+main{max-width:720px;margin:auto;padding:12px}h2{font:700 1.1rem Georgia,serif;margin:22px 0 8px}
+label{display:block;font-size:.85rem;color:var(--mute)}
+input,select,textarea,button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:6px;padding:8px;width:100%}
+textarea{resize:vertical}button{cursor:pointer;width:auto;font-weight:600}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px}.btns{display:flex;flex-wrap:wrap;gap:8px}
+details{background:var(--card);border:1px solid var(--line);border-left:6px solid var(--line);border-radius:6px;margin-bottom:6px}
+summary{padding:10px;cursor:pointer;font-weight:600}summary span{float:right;font-weight:400;color:var(--mute)}
+.in{padding:0 10px 10px}.CL{border-left-color:var(--CL)}.DL{border-left-color:var(--DL)}.OD{border-left-color:var(--OD)}
+b.CL{color:var(--CL)}b.DL{color:var(--DL)}b.OD{color:var(--OD)}.sun summary{color:var(--mute)}
+.hr{border-top:1px solid var(--line);padding:8px 0}.hr input{margin:2px 0 4px}
+.scroll{overflow-x:auto}table{border-collapse:collapse;min-width:600px}td,th{border:1px solid var(--line);padding:2px;background:var(--card)}td input{border:0}
+#msg{min-height:1.4em;color:var(--mute);font-size:.9rem}
+</style></head><body>
+<header><h1>SNM College, Maliankara</h1><p>Teacher’s Diary</p></header>
+<main>
+<div id="msg" role="status">Loading your diary…</div>
+<div id="app" hidden>
+<div class="row"><label>Academic year<input id="ay" placeholder="2026-27"></label><label>Month<select id="mo"></select></label></div>
+<div class="row"><label>Department<input id="dept" placeholder="Physics"></label><label>Name of teacher<input id="name"></label></div>
+<details id="ttbox"><summary id="ttsum"></summary><div class="in"><p>Type the class and subject for each day order and hour. Leave free hours blank.</p><div class="scroll"><table id="tt"></table></div></div></details>
+<h2 id="mtitle"></h2><div id="days"></div>
+<h2>Download reports</h2>
+<p><b class="CL">CL</b> casual leave, <b class="DL">DL</b> duty leave, <b class="OD">OD</b> on duty</p>
+<div class="btns"><button data-r="m,pdf">Month PDF</button><button data-r="m,docx">Month Word</button><button data-r="y,pdf">Year PDF (June–May)</button><button data-r="y,docx">Year Word (June–May)</button></div>
+<h2>Backup</h2>
+<div class="btns"><button id="bk">Download backup</button><button id="rs">Restore from backup</button></div>
+<input type="file" id="file" accept=".json,application/json" hidden>
+</div></main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/docx@8.5.0/build/index.umd.js"></script>
+<script>
+const $=id=>document.getElementById(id),M=['January','February','March','April','May','June','July','August','September','October','November','December'],W=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'],N=[1,2,3,4,5];
+const COL={CL:'C2410C',DL:'15803D',OD:'7E22CE'};
+let S={},coll=null,dl=null,timers={},chain={},ay,mo;
+const pad=n=>String(n).padStart(2,'0'),say=t=>$('msg').textContent=t;
+const get=k=>S[k]?S[k].v:null;
+function local(){try{localStorage.setItem('diary',JSON.stringify(S))}catch(e){}}
+function push(k){if(!coll)return;const rec=S[k];chain[k]=(chain[k]||Promise.resolve()).then(()=>coll.doc(k).set(rec)).then(()=>say('Saved'),()=>say('Could not sync. Saved on this device only; download a backup.'))}
+function put(k,v){S[k]={ts:Date.now(),v};local();say(coll?'Saving…':'Saved on this device');clearTimeout(timers[k]);timers[k]=setTimeout(()=>push(k),900)}
+const start=()=>+ay.slice(0,4);
+const yearOf=m=>m>=6?start():start()+1;
+const mkey=m=>'m_'+yearOf(m)+'-'+pad(m);
+const tt=()=>get('tt_'+ay)||{};
+const month=m=>get(mkey(m))||{days:{}};
+function el(tag,attrs,...kids){const e=document.createElement(tag);Object.assign(e,attrs);e.append(...kids);return e}
+const opts=(list,val)=>{const s=el('select',{});list.forEach(([v,t])=>s.append(new Option(t,v)));s.value=val||'';return s};
+
+function renderTT(){const t=tt(),filled=Object.values(t).some(x=>x);
+$('ttsum').textContent=filled?'Timetable for '+ay:'Add your timetable for '+ay;$('ttbox').open=!filled;
+const tb=$('tt');tb.replaceChildren(el('tr',{},el('th',{},'Day'),...N.map(h=>el('th',{},'Hour '+h))));
+N.forEach(d=>tb.append(el('tr',{},el('th',{},String(d)),...N.map(h=>{const i=el('input',{value:t[d+'-'+h]||'',ariaLabel:`Day ${d} hour ${h}`});
+i.oninput=()=>{put('tt_'+ay,{...tt(),[d+'-'+h]:i.value})};i.onchange=()=>{renderDays();$('ttsum').textContent='Timetable for '+ay};return el('td',{},i)}))))}
+
+function renderDays(){const open=new Set([...document.querySelectorAll('#days details[open]')].map(e=>e.dataset.d));
+const y=yearOf(mo),now=new Date();$('mtitle').textContent=M[mo-1]+' '+y;$('days').replaceChildren();
+for(let d=1;d<=new Date(y,mo,0).getDate();d++){const k=pad(d),wd=new Date(y,mo-1,d).getDay();
+const today=now.getFullYear()==y&&now.getMonth()==mo-1&&now.getDate()==d;
+const box=el('details',{open:open.has(mkey(mo)+k)||(!open.size&&today)});box.dataset.d=mkey(mo)+k;
+const sum=el('summary',{}),body=el('div',{className:'in'});box.append(sum,body);
+const rec=()=>month(mo).days[k]||{};
+const save=fn=>{const m=structuredClone(month(mo)),r=m.days[k]||(m.days[k]={});r.h=r.h||{};fn(r);put(mkey(mo),m);head()};
+const head=()=>{const r=rec();box.className=(r.l||'')+(wd?'':' sun');
+sum.replaceChildren(`${pad(d)}-${pad(mo)}-${y}, ${W[wd]}${today?' (today)':''}`,el('span',{},r.l?el('b',{className:r.l},r.l+' '):'',r.o?'Day '+r.o:''))};
+const fill=()=>{const r=rec();
+const o=opts([['','Choose'],...N.map(n=>[n,'Day '+n])],r.o),l=opts([['','Present'],['CL','CL'],['DL','DL'],['OD','OD']],r.l);
+o.onchange=()=>{save(x=>{x.o=o.value;Object.values(x.h).forEach(h=>delete h.c)});fill()};
+l.onchange=()=>save(x=>x.l=l.value);
+body.replaceChildren(el('div',{className:'row'},el('label',{},'Day order',o),el('label',{},'CL / DL / OD',l)));
+if(r.o||Object.keys(r.h||{}).length)N.forEach(n=>{const h=(r.h||{})[n]||{};
+const c=el('input',{value:h.c??tt()[r.o+'-'+n]??'',placeholder:'Free hour (type a class if you took one)'});
+const t=el('textarea',{rows:2,value:h.t||'',placeholder:'Topic covered'});
+c.oninput=t.oninput=()=>save(x=>x.h[n]={c:c.value,t:t.value});
+body.append(el('div',{className:'hr'},el('label',{},'Hour '+n+', class',c),el('label',{},'Topic covered',t)))});
+const rm=el('textarea',{rows:2,value:r.r||''});rm.oninput=()=>save(x=>x.r=rm.value);
+body.append(el('label',{},'Remarks',rm))};
+head();fill();$('days').append(box)}}
+function render(){renderTT();renderDays()}
+
+function collect(m){const out=[],days=month(m).days,t=tt();
+Object.keys(days).sort().forEach(k=>{const r=days[k],hours=[];
+N.forEach(n=>{const h=(r.h||{})[n]||{},c=h.c??t[r.o+'-'+n]??'';if(c||h.t)hours.push([n,c,h.t||''])});
+if(!r.o&&!r.l&&!r.r&&!hours.some(x=>x[2]))return;
+out.push({date:`${k}-${pad(m)}-${yearOf(m)}`,o:r.o||'',l:r.l||'',r:r.r||'',hours})});return out}
+function report(scope){const months=scope=='m'?[mo]:[6,7,8,9,10,11,12,1,2,3,4,5];
+return months.map(m=>{const days=collect(m),n=x=>days.filter(d=>d.l==x).length;
+const rows=[];days.forEach(d=>{const lab=`${d.date}${d.o?'\nDay '+d.o:''}${d.l?'\n'+d.l:''}`;
+(d.hours.length?d.hours:[['','','']]).forEach((h,i)=>rows.push({c:[i?'':lab,String(h[0]),h[1],h[2]],l:d.l}));
+if(d.r)rows.push({c:['','','Remarks',d.r],l:d.l})});
+return{title:`Teacher’s Diary for ${M[m-1]} ${yearOf(m)}`,rows,sum:`Hours with topics recorded: ${days.reduce((a,d)=>a+d.hours.filter(h=>h[2]).length,0)}    CL: ${n('CL')}    DL: ${n('DL')}    OD: ${n('OD')}`}}).filter(x=>x.rows.length)}
+const HEAD=['Date','Hour','Class','Topic covered'];
+const top3=()=>['SNM COLLEGE, MALIANKARA','Department of '+$('dept').value,'Name of Teacher: '+$('name').value];
+const SIGN='Signature of Teacher                    Head of the Department                    Principal';
+
+function pdf(parts){const doc=new jspdf.jsPDF(),mid=105;
+parts.forEach((p,i)=>{if(i)doc.addPage();
+[...top3(),p.title,'Academic Year '+ay].forEach((s,j)=>{doc.setFont('times',j==0||j==3?'bold':'normal');doc.setFontSize(j?12:16);doc.text(s,mid,15+j*7,{align:'center'})});
+doc.autoTable({startY:50,head:[HEAD],body:p.rows.map(r=>r.c),theme:'grid',styles:{font:'times',fontSize:10,overflow:'linebreak'},headStyles:{fillColor:[23,58,99]},columnStyles:{0:{cellWidth:28},1:{cellWidth:14},2:{cellWidth:45}},
+didParseCell:x=>{const r=p.rows[x.row.index];if(x.section=='body'&&r.l){const c=COL[r.l].match(/../g).map(v=>parseInt(v,16));x.cell.styles.textColor=c;x.cell.styles.fontStyle='bold'}}});
+let y=doc.lastAutoTable.finalY+10;if(y>260){doc.addPage();y=25}
+doc.setFontSize(11);doc.text(p.sum,14,y);doc.text(SIGN,14,y+22)});
+return doc.output('blob')}
+
+function word(parts){const D=docx;
+const para=(text,o={})=>new D.Paragraph({alignment:o.center?'center':'left',pageBreakBefore:o.br,children:[new D.TextRun({text,bold:o.b,size:o.s||22})]});
+const cell=(text,i,color,b)=>new D.TableCell({width:{size:[1500,800,2400,4600][i],type:'dxa'},children:String(text).split('\n').map(t=>new D.Paragraph({children:[new D.TextRun({text:t,color,bold:b,size:20})]}))});
+const kids=[];parts.forEach((p,i)=>{const[college,dep,teacher]=top3();[college,dep,'Academic Year '+ay,p.title].forEach((s,j)=>kids.push(para(s,{center:true,b:j==0||j==3,s:j?24:32,br:i>0&&j==0})));kids.push(para(teacher,{b:true,s:24}));
+kids.push(new D.Table({columnWidths:[1500,800,2400,4600],rows:[new D.TableRow({tableHeader:true,children:HEAD.map((h,j)=>cell(h,j,undefined,true))}),...p.rows.map(r=>new D.TableRow({children:r.c.map((c,j)=>cell(c,j,COL[r.l],!!r.l))}))]}),para(''),para(p.sum),para(''),para(''),para(SIGN))});
+return D.Packer.toBlob(new D.Document({sections:[{properties:{page:{size:{width:11906,height:16838},margin:{top:1000,bottom:1000,left:1000,right:1000}}},children:kids}]}))}
+
+async function save(filename,data){try{if(dl)await dl.save({filename,data});else{const a=el('a',{href:URL.createObjectURL(data),download:filename});a.click()}say('Download ready: '+filename)}catch(e){say('The file was not downloaded. Tap the button to try again.')}}
+document.querySelectorAll('[data-r]').forEach(b=>b.onclick=async()=>{const[s,type]=b.dataset.r.split(',');
+try{const parts=report(s);if(!parts.length)return say('No entries to report yet for this '+(s=='m'?'month.':'academic year.'));
+const name=`TeachersDiary_${s=='m'?M[mo-1]+'_'+yearOf(mo):ay}.${type}`;
+await save(name,type=='pdf'?pdf(parts):await word(parts))}catch(e){say('Could not create the file. Check your internet connection and reload.')}});
+$('bk').onclick=()=>save(`diary_backup_${new Date().toISOString().slice(0,10)}.json`,new Blob([JSON.stringify(S)],{type:'application/json'}));
+$('rs').onclick=()=>{say('Choose a backup file. Its entries will replace matching ones here.');$('file').click()};
+$('file').onchange=async e=>{try{const data=JSON.parse(await e.target.files[0].text());
+const keys=Object.keys(data).filter(k=>/^(meta|tt_\d{4}-\d\d|m_\d{4}-\d\d)$/.test(k)&&data[k].v);if(!keys.length)throw 0;
+keys.forEach(k=>put(k,data[k].v));init();say('Backup restored')}catch(x){say('That file is not a diary backup.')}e.target.value=''};
+
+function init(){const now=new Date(),s=now.getMonth()>=5?now.getFullYear():now.getFullYear()-1,cur=s+'-'+pad((s+1)%100);
+const meta=get('meta')||{};
+ay=meta.ay&&meta.cur==cur?meta.ay:cur;mo=now.getMonth()+1;
+$('ay').value=ay;$('mo').value=mo;$('dept').value=meta.dept||'';$('name').value=meta.name||'';render()}
+const saveMeta=()=>put('meta',{ay,cur:(get('meta')||{}).cur,dept:$('dept').value,name:$('name').value});
+M.forEach((m,i)=>$('mo').append(new Option(m,i+1)));
+$('mo').onchange=()=>{mo=+$('mo').value;renderDays()};
+$('dept').oninput=$('name').oninput=saveMeta;
+$('ay').onchange=()=>{const m=$('ay').value.trim().match(/^(20\d\d)(\D+(\d\d){1,2})?$/);
+if(!m){$('ay').value=ay;return say('Type the year like 2026-27.')}
+ay=m[1]+'-'+pad((+m[1]+1)%100);$('ay').value=ay;
+const now=new Date(),s=now.getMonth()>=5?now.getFullYear():now.getFullYear()-1;
+put('meta',{ay,cur:s+'-'+pad((s+1)%100),dept:$('dept').value,name:$('name').value});render()};
+
+(async()=>{try{S=JSON.parse(localStorage.getItem('diary'))||{}}catch(e){}
+let note='Saved on this device only. Download a backup often.';
+if(window.claude){const limit=p=>Promise.race([p,new Promise((_,no)=>setTimeout(no,10000))]);
+claude.use('downloads').then(x=>dl=x);
+try{const[db,user]=await limit(Promise.all([claude.use('db'),claude.use('user')]));
+if(db&&user){const c=db.collection('data/users/'+await user.id());const snap=await limit(c.get());
+const remote={};snap.docs.forEach(d=>remote[d.id]=d.data());coll=c;
+new Set([...Object.keys(S),...Object.keys(remote)]).forEach(k=>{if(remote[k]&&(!S[k]||remote[k].ts>=S[k].ts))S[k]=structuredClone(remote[k]);else push(k)});
+local();note='Your diary is synced to your account.'}}catch(e){}}
+init();$('app').hidden=false;say(note)})();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
+if(navigator.storage&&navigator.storage.persist)navigator.storage.persist();
+</script></body></html>
